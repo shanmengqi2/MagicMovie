@@ -1,0 +1,133 @@
+package controllers
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"github.com/go-playground/validator/v10"
+	"github.com/shanmengqi2/MagicStreamMovies/Server/MagicStreamMoviesServer/database"
+	"github.com/shanmengqi2/MagicStreamMovies/Server/MagicStreamMoviesServer/models"
+	"github.com/shanmengqi2/MagicStreamMovies/Server/MagicStreamMoviesServer/utils"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"golang.org/x/crypto/bcrypt"
+
+	"github.com/gin-gonic/gin"
+)
+
+func HashPassword(password string) (string, error) {
+	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return "", err
+	}
+	return string(hashedPassword), nil
+}
+
+var userCollection *mongo.Collection = database.OpenConnection("users")
+
+func RegisterUser() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var user models.User
+		if err := c.ShouldBindJSON(&user); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+
+		validate := validator.New()
+
+		if err := validate.Struct(user); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+
+		// hash password use bcrypt
+		hashedPassword, err := HashPassword(user.Password)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		user.Password = hashedPassword
+
+		var ctx, cancel = context.WithTimeout(c, 100*time.Second)
+		defer cancel()
+
+		// check duplicate email
+		// var existingUser models.User
+		// if err := userCollection.FindOne(ctx, models.User{Email: user.Email}).Decode(&existingUser); err == nil {
+		// 	c.JSON(http.StatusConflict, gin.H{"error": "Email already registered"})
+		// 	return
+		// }
+		count, err := userCollection.CountDocuments(ctx, bson.M{"email": user.Email})
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		if count > 0 {
+			c.JSON(http.StatusConflict, gin.H{"error": "Email already registered"})
+			return
+		}
+		user.UserID = bson.NewObjectID().Hex()
+		user.CreatedAt = time.Now()
+		user.UpdatedAt = time.Now()
+		// user.Role = "USER"
+
+		result, err := userCollection.InsertOne(ctx, user)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+
+		c.JSON(http.StatusCreated, result)
+	}
+}
+
+func LoginUser() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var user models.UserLogin
+		if err := c.ShouldBindJSON(&user); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+
+		var ctx, cancel = context.WithTimeout(c, 100*time.Second)
+		defer cancel()
+
+		var existingUser models.User
+		if err := userCollection.FindOne(ctx, bson.M{"email": user.Email}).Decode(&existingUser); err != nil {
+			// println(existingUser.Email)
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid email or password123"})
+			return
+		}
+
+		if err := bcrypt.CompareHashAndPassword([]byte(existingUser.Password), []byte(user.Password)); err != nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid email or password321"})
+			return
+		}
+
+		token, refreshToken, err := utils.GenerateAllToken(existingUser.Email, existingUser.FirstName, existingUser.LastName, existingUser.Role, existingUser.UserID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to generate tokens"})
+			return
+		}
+
+		err = utils.UpdateAllTokens(existingUser.UserID, token, refreshToken)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update tokens"})
+		}
+
+		// response with user info
+		userResponse := models.UserResponse{
+			UserId:          existingUser.UserID,
+			FirstName:       existingUser.FirstName,
+			LastName:        existingUser.LastName,
+			Email:           existingUser.Email,
+			Role:            existingUser.Role,
+			Token:           token,
+			RefreshToken:    refreshToken,
+			FavouriteGenres: existingUser.FavouriteGenres,
+		}
+
+		c.JSON(http.StatusOK, gin.H{"message": "Login successful", "user": userResponse})
+	}
+}
