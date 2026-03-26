@@ -2,19 +2,27 @@ package controllers
 
 import (
 	"context"
+	"errors"
+	"log"
 	"net/http"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/go-playground/validator/v10"
+	"github.com/joho/godotenv"
 	"github.com/shanmengqi2/MagicStreamMovies/Server/MagicStreamMoviesServer/database"
 	"github.com/shanmengqi2/MagicStreamMovies/Server/MagicStreamMoviesServer/models"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tmc/langchaingo/llms"
+	"github.com/tmc/langchaingo/llms/openai"
 )
 
 var movieCollection *mongo.Collection = database.OpenConnection("movies")
+var rankingCollection *mongo.Collection = database.OpenConnection("rankings")
 var validate = validator.New()
 
 func GetMovies() gin.HandlerFunc {
@@ -92,4 +100,129 @@ func AddMovie() gin.HandlerFunc {
 		movie.ID = result.InsertedID.(bson.ObjectID)
 		c.JSON(http.StatusCreated, movie)
 	}
+}
+
+func AdminReviewUpdate() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		movieId := c.Param("imdb_id")
+
+		if movieId == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Movie Id required"})
+		}
+		var req struct {
+			AdminReview string `json:"admin_review"`
+		}
+		var resp struct {
+			RankingName string `json:"ranking_name"`
+			AdminReview string `json:"admin_review"`
+		}
+
+		if err := c.ShouldBind(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
+			return
+		}
+
+		sentiment, rankVal, err := GetReviewRanking(req.AdminReview)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Error getting review ranking"})
+		}
+
+		filter := bson.M{"imdb_id": movieId}
+		update := bson.M{
+			"$set": bson.M{
+				"admin_review": req.AdminReview,
+				"ranking": bson.M{
+					"ranking_value": rankVal,
+					"ranking_name":  sentiment,
+				},
+			},
+		}
+		ctx, cancel := context.WithTimeout(c, 100*time.Second)
+		defer cancel()
+
+		result, err := movieCollection.UpdateOne(ctx, filter, update)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Error updating movie"})
+			return
+		}
+
+		if result.MatchedCount == 0 {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Movie not found"})
+			return
+		}
+
+		resp.RankingName = sentiment
+		resp.AdminReview = req.AdminReview
+
+		c.JSON(http.StatusOK, resp)
+
+	}
+}
+
+func GetReviewRanking(admin_review string) (string, int, error) {
+	rankings, err := GetRankings()
+
+	if err != nil {
+		return "", 0, err
+	}
+
+	sentimentDelimited := ""
+	for _, ranking := range rankings {
+		if ranking.RankingValue != 999 {
+			sentimentDelimited += ranking.RankingName + ","
+		}
+	}
+	sentimentDelimited = strings.Trim(sentimentDelimited, ",")
+	err = godotenv.Load(".env")
+	if err != nil {
+		log.Println("Warning: .env file not found")
+	}
+
+	OpenAiApiKey := os.Getenv("OPEN_API_KEY")
+	if OpenAiApiKey == "" {
+		return "", 0, errors.New("could not read OPEN_API_KEY")
+	}
+
+	llm, err := openai.New(
+		openai.WithBaseURL("https://ai-gateway.vercel.sh/v1"),
+		openai.WithToken(OpenAiApiKey),
+	)
+	if err != nil {
+		return "", 0, err
+	}
+	base_prompt_template := os.Getenv("BASE_PROMPT_TEMPLATE")
+	base_prompt := strings.Replace(base_prompt_template, "{rankings}", sentimentDelimited, 1)
+
+	response, err := llms.GenerateFromSinglePrompt(context.Background(), llm, base_prompt+admin_review)
+	if err != nil {
+		return "", 0, err
+	}
+	rankVal := 0
+	for _, ranking := range rankings {
+		if ranking.RankingName == response {
+			rankVal = ranking.RankingValue
+			break
+		}
+	}
+	return response, rankVal, nil
+
+}
+
+func GetRankings() ([]models.Ranking, error) {
+	var rankings []models.Ranking
+
+	var ctx, cancel = context.WithTimeout(context.Background(), 100*time.Second)
+	defer cancel()
+
+	cursor, err := rankingCollection.Find(ctx, bson.M{})
+	if err != nil {
+		return nil, err
+	}
+	defer cursor.Close(ctx)
+
+	if err := cursor.All(ctx, &rankings); err != nil {
+		return nil, err
+	}
+
+	return rankings, nil
 }
