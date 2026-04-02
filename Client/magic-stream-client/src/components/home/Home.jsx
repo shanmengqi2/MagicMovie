@@ -2,9 +2,10 @@ import React from 'react'
 import { useState, useEffect } from 'react'
 import axiosClient from "../../api/axiosConfig"
 import { Movies } from '../movies/movies'
+import Spinner from '../spinner/Spinner';
 
 
-export const Home = () => {
+export const Home = ({ updateMovieReview }) => {
   const [movies, setMovies] = useState([])
   const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState()
@@ -33,8 +34,8 @@ export const Home = () => {
   return (
     <>
       {loading ? (
-        <h2>Loading...</h2>
-      ) : <Movies movies={movies} message={message} />}
+        <Spinner />
+      ) : <Movies movies={movies} message={message} updateMovieReview={updateMovieReview} />}
     </>
   )
 }
