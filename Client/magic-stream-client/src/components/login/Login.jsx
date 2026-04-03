@@ -32,10 +32,10 @@ export const Login = () => {
         setError(response.data.error);
         return;
       }
-      console.log("userdata from Login.jsx", response.data.user);
+      // console.log("userdata from Login.jsx", response.data.user);
       setAuth(response.data.user);
 
-      localStorage.setItem('user', JSON.stringify(response.data.user));
+      // localStorage.setItem('user', JSON.stringify(response.data.user));
       // Handle successful login (e.g., store token, redirect)
       navigate(from, { replace: true });
       //navigate('/');

@@ -5,17 +5,21 @@ import Navbar from 'react-bootstrap/Navbar'
 
 import { useNavigate, NavLink, Link } from 'react-router-dom'
 import useAuth from '../../hooks/useAuth'
+import logo from '../../assets/MagicStreamLogo.png';
 
 export const Header = ({ handleLogout }) => {
   const navigate = useNavigate()
   const { auth } = useAuth()
-  console.log("auauauautttttthhhh", auth)
+  // console.log("auauauautttttthhhh", auth)
   // alert(auth)
+
+  // if (loading) return <Spinner />
 
   return (
     <Navbar bg='dark' variant='dark' expand="lg" sticky='top' className='shadow-sm'>
       <Container>
         <Navbar.Brand>
+          <img src={logo} alt="Logo" width={30} height={30} className="d-inline-block align-top me-2" />
           Magic Stream
         </Navbar.Brand>
         <Navbar.Toggle aria-controls='main-navbar-nav' />

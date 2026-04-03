@@ -21,6 +21,14 @@ export const AuthProvider = ({ children }) => {
       setLoading(false);
     }
   }, []);
+  useEffect(() => {
+    if (auth) {
+      localStorage.setItem('user', JSON.stringify(auth));
+    }
+    else {
+      localStorage.removeItem('user');
+    }
+  }, [auth])
 
   return (
     <AuthContext.Provider value={{ auth, setAuth, loading }}>
